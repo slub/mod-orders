@@ -17,7 +17,7 @@ import org.folio.rest.jaxrs.model.Parameter;
 
 /**
  * Builds the 422 {@code claimSequenceStageRequiresIntegration} error: pieces at an {@code INTEGRATION} stage that cannot
- * be sent through a matching Claims integration ({@code POST /orders/pieces/claim} without a matching config,
+ * be sent through a matching Claims integration ({@code POST /pieces/claim} without a matching config,
  * {@code PUT /orders/pieces-batch/status} with {@code CLAIM_SENT}, which never sends anything).
  */
 public final class ClaimSequenceErrors {

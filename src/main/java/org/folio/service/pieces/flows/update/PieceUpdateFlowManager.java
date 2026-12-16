@@ -116,7 +116,7 @@ public class PieceUpdateFlowManager {
    * Updates the statuses of the pieces. For a change into 'Claim sent', pieces whose PO line has a claim sequence get
    * the next stage and its interval.
    *
-   * @param claimResolutions claim resolutions already worked out by the caller (e.g. {@code POST /orders/pieces/claim}),
+   * @param claimResolutions claim resolutions already worked out by the caller (e.g. {@code POST /pieces/claim}),
    *                         by piece id; null = resolve them here, rejecting pieces at an {@code INTEGRATION} stage
    *                         with 422 {@code claimSequenceStageRequiresIntegration}, because this path never sends anything
    */
