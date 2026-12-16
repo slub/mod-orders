@@ -21,7 +21,6 @@ import org.folio.rest.acq.model.ClaimSequenceStage;
 import org.folio.rest.jaxrs.model.PieceClaim;
 import org.folio.rest.jaxrs.model.PieceClaimSequence;
 import org.folio.service.ClaimSequenceService;
-import org.folio.service.caches.ExportConfigsCache;
 import org.folio.service.pieces.claiming.ClaimResolutionService;
 import org.folio.service.pieces.claiming.PieceClaimResolution;
 import org.folio.service.dataexport.ExportConfigsRetriever;
@@ -37,19 +36,20 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
+import org.mockito.stubbing.Answer;
 
-import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
-import static org.folio.TestUtils.callPrivateMethod;
 import static org.folio.models.claiming.IntegrationDetailField.CLAIM_PIECE_IDS;
 import static org.folio.models.claiming.IntegrationDetailField.CONFIGS;
 import static org.folio.models.claiming.IntegrationDetailField.CONFIG_ID;
@@ -64,12 +64,14 @@ import static org.folio.rest.core.exceptions.ErrorCodes.CANNOT_FIND_PIECES_WITH_
 import static org.folio.rest.core.exceptions.ErrorCodes.CANNOT_SEND_CLAIMS_PIECE_IDS_ARE_EMPTY;
 import static org.folio.rest.core.exceptions.ErrorCodes.CLAIM_SEQUENCE_COMPLETED;
 import static org.folio.rest.core.exceptions.ErrorCodes.CLAIM_SEQUENCE_STAGE_REQUIRES_INTEGRATION;
+import static org.folio.rest.core.exceptions.ErrorCodes.PO_LINE_NOT_FOUND;
 import static org.folio.rest.core.exceptions.ErrorCodes.UNABLE_TO_GENERATE_CLAIMS_FOR_ORG_NO_INTEGRATION_DETAILS;
 import static org.folio.rest.core.exceptions.ErrorCodes.USER_HAS_NO_PERMISSIONS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.eq;
 import static org.mockito.Mockito.never;
@@ -103,13 +105,10 @@ public class PiecesClaimingServiceTest {
   private AutoCloseable openedMocks;
 
   @BeforeEach
-  void setUp() throws InvocationTargetException, NoSuchMethodException, IllegalAccessException {
+  void setUp() {
     openedMocks = MockitoAnnotations.openMocks(this);
 
-    var exportConfigsCache = new ExportConfigsCache(new ExportConfigsRetriever(restClient));
-    callPrivateMethod(exportConfigsCache, "init");
-
-    piecesClaimingService = new PiecesClaimingService(exportConfigsCache, pieceStorageService, purchaseOrderLineService,
+    piecesClaimingService = new PiecesClaimingService(new ExportConfigsRetriever(restClient), pieceStorageService, purchaseOrderLineService,
       purchaseOrderStorageService, organizationService, pieceUpdateFlowManager, restClient,
       new ClaimResolutionService(claimSequenceService));
   }
@@ -138,8 +137,8 @@ public class PiecesClaimingServiceTest {
     var claimingCollection = new ClaimingCollection().withClaimingPieceIds(List.of(pieceId1)).withClaimingInterval(1);
     mockExportConfigs();
     when(pieceStorageService.getPiecesByIds(any(), any())).thenReturn(Future.succeededFuture(List.of(new Piece().withId(pieceId1).withPoLineId("poLineId1").withReceivingStatus(Piece.ReceivingStatus.LATE))));
-    when(purchaseOrderLineService.getOrderLineById(any(), any())).thenReturn(Future.succeededFuture(new PoLine().withPurchaseOrderId("orderId1")));
-    when(purchaseOrderStorageService.getPurchaseOrderById(any(), any())).thenReturn(Future.succeededFuture(new PurchaseOrder().withVendor("vendorId")));
+    when(purchaseOrderLineService.getOrderLinesMapByIds(any(), any())).thenAnswer(byIds(poLineId -> new PoLine().withPurchaseOrderId("orderId1")));
+    when(purchaseOrderStorageService.getPurchaseOrdersMapByIds(any(), any())).thenAnswer(byIds(orderId -> new PurchaseOrder().withVendor("vendorId")));
     when(organizationService.getVendorById(any(), any())).thenReturn(Future.succeededFuture(new Organization().withId("vendorId").withCode("VENDOR").withIsVendor(true)));
 
     piecesClaimingService.sendClaims(claimingCollection, requestContext)
@@ -190,11 +189,10 @@ public class PiecesClaimingServiceTest {
     mockExportConfigs("CLAIMS_vendorId");
 
     when(pieceStorageService.getPiecesByIds(any(), any())).thenReturn(Future.succeededFuture(List.of(new Piece().withId("pieceId1").withPoLineId("poLineId1").withReceivingStatus(Piece.ReceivingStatus.RECEIVED))));
-    when(purchaseOrderLineService.getOrderLineById(any(), any())).thenReturn(Future.succeededFuture(new PoLine().withPurchaseOrderId("orderId1")));
-    when(purchaseOrderStorageService.getPurchaseOrderById(any(), any())).thenReturn(Future.succeededFuture(new PurchaseOrder().withVendor("vendorId")));
+    when(purchaseOrderLineService.getOrderLinesMapByIds(any(), any())).thenAnswer(byIds(poLineId -> new PoLine().withPurchaseOrderId("orderId1")));
+    when(purchaseOrderStorageService.getPurchaseOrdersMapByIds(any(), any())).thenAnswer(byIds(orderId -> new PurchaseOrder().withVendor("vendorId")));
     when(organizationService.getVendorById(any(), any())).thenReturn(Future.succeededFuture(new Organization().withId("vendorId").withIsVendor(true)));
     when(pieceUpdateFlowManager.updatePiecesStatuses(any(), any(), any(), any(), any(), any(), any())).thenReturn(Future.succeededFuture());
-    when(pieceUpdateFlowManager.isOperationRestricted(any(), any())).thenReturn(Future.succeededFuture());
     when(restClient.post(eq(resourcesPath(DATA_EXPORT_SPRING_CREATE_JOB)), any(), any(), any())).thenReturn(Future.succeededFuture(new JsonObject().put("status", "CREATED")));
     when(restClient.postEmptyResponse(any(), any(), any())).thenReturn(Future.succeededFuture());
 
@@ -221,8 +219,8 @@ public class PiecesClaimingServiceTest {
     mockExportConfigs("CLAIMS_vendorId1");
 
     when(pieceStorageService.getPiecesByIds(any(), any())).thenReturn(Future.succeededFuture(List.of(piece)));
-    when(purchaseOrderLineService.getOrderLineById(any(), any())).thenReturn(Future.succeededFuture(new PoLine().withPurchaseOrderId("orderId")));
-    when(purchaseOrderStorageService.getPurchaseOrderById(any(), any())).thenReturn(Future.succeededFuture(new PurchaseOrder().withVendor("vendorId2")));
+    when(purchaseOrderLineService.getOrderLinesMapByIds(any(), any())).thenAnswer(byIds(poLineId -> new PoLine().withPurchaseOrderId("orderId")));
+    when(purchaseOrderStorageService.getPurchaseOrdersMapByIds(any(), any())).thenAnswer(byIds(orderId -> new PurchaseOrder().withVendor("vendorId2")));
     when(organizationService.getVendorById(any(), any())).thenReturn(Future.succeededFuture(new Organization().withId("vendorId2").withCode("VENDOR2").withIsVendor(true)));
 
     piecesClaimingService.sendClaims(claimingCollection, requestContext)
@@ -255,14 +253,8 @@ public class PiecesClaimingServiceTest {
     mockExportConfigs("CLAIMS_vendorId1");
 
     when(pieceStorageService.getPiecesByIds(any(), any())).thenReturn(Future.succeededFuture(List.of(piece1, piece2, piece3)));
-    when(purchaseOrderLineService.getOrderLineById(any(), any())).thenAnswer(invocation -> {
-      String poLineId = invocation.getArgument(0);
-      return Future.succeededFuture(new PoLine().withPurchaseOrderId(poLineId.equals("poLineId1") ? "orderId1" : poLineId.equals("poLineId2") ? "orderId2" : "orderId3"));
-    });
-    when(purchaseOrderStorageService.getPurchaseOrderById(any(), any())).thenAnswer(invocation -> {
-      String orderId = invocation.getArgument(0);
-      return Future.succeededFuture(new PurchaseOrder().withVendor(orderId.equals("orderId1") ? "vendorId1" : orderId.equals("orderId2") ? "vendorId2" : "vendorId3"));
-    });
+    when(purchaseOrderLineService.getOrderLinesMapByIds(any(), any())).thenAnswer(byIds(poLineId -> new PoLine().withPurchaseOrderId(poLineId.equals("poLineId1") ? "orderId1" : poLineId.equals("poLineId2") ? "orderId2" : "orderId3")));
+    when(purchaseOrderStorageService.getPurchaseOrdersMapByIds(any(), any())).thenAnswer(byIds(orderId -> new PurchaseOrder().withVendor(orderId.equals("orderId1") ? "vendorId1" : orderId.equals("orderId2") ? "vendorId2" : "vendorId3")));
     when(organizationService.getVendorById(any(), any())).thenAnswer(invocation -> {
       String vendorId = invocation.getArgument(0);
       return Future.succeededFuture(new Organization().withId(vendorId).withCode(vendorId.equals("vendorId1") ? "VENDOR1" : vendorId.equals("vendorId2") ? "VENDOR2" : "VENDOR3").withIsVendor(true));
@@ -298,11 +290,10 @@ public class PiecesClaimingServiceTest {
     mockExportConfigs("CLAIMS_vendorId");
 
     when(pieceStorageService.getPiecesByIds(any(), any())).thenReturn(Future.succeededFuture(List.of(new Piece().withId("pieceId1").withPoLineId("poLineId1").withReceivingStatus(Piece.ReceivingStatus.LATE))));
-    when(purchaseOrderLineService.getOrderLineById(any(), any())).thenReturn(Future.succeededFuture(new PoLine().withPurchaseOrderId("orderId1")));
-    when(purchaseOrderStorageService.getPurchaseOrderById(any(), any())).thenReturn(Future.succeededFuture(new PurchaseOrder().withVendor("vendorId")));
+    when(purchaseOrderLineService.getOrderLinesMapByIds(any(), any())).thenAnswer(byIds(poLineId -> new PoLine().withPurchaseOrderId("orderId1")));
+    when(purchaseOrderStorageService.getPurchaseOrdersMapByIds(any(), any())).thenAnswer(byIds(orderId -> new PurchaseOrder().withVendor("vendorId")));
     when(organizationService.getVendorById(any(), any())).thenReturn(Future.succeededFuture(new Organization().withId("vendorId").withCode("VENDOR").withIsVendor(true)));
     when(pieceUpdateFlowManager.updatePiecesStatuses(any(), any(), any(), any(), any(), any(), any())).thenReturn(Future.succeededFuture());
-    when(pieceUpdateFlowManager.isOperationRestricted(any(), any())).thenReturn(Future.succeededFuture());
     when(restClient.post(eq(resourcesPath(DATA_EXPORT_SPRING_CREATE_JOB)), any(), any(), any())).thenReturn(Future.succeededFuture(new JsonObject().put("status", "CREATED")));
     when(restClient.postEmptyResponse(any(), any(), any())).thenReturn(Future.succeededFuture());
 
@@ -324,11 +315,10 @@ public class PiecesClaimingServiceTest {
       new Piece().withId("pieceId1").withPoLineId("poLineId1").withReceivingStatus(Piece.ReceivingStatus.LATE),
       new Piece().withId("pieceId2").withPoLineId("poLineId2").withReceivingStatus(Piece.ReceivingStatus.LATE)
     )));
-    when(purchaseOrderLineService.getOrderLineById(any(), any())).thenReturn(Future.succeededFuture(new PoLine().withPurchaseOrderId("orderId1")));
-    when(purchaseOrderStorageService.getPurchaseOrderById(any(), any())).thenReturn(Future.succeededFuture(new PurchaseOrder().withVendor("vendorId")));
+    when(purchaseOrderLineService.getOrderLinesMapByIds(any(), any())).thenAnswer(byIds(poLineId -> new PoLine().withPurchaseOrderId("orderId1")));
+    when(purchaseOrderStorageService.getPurchaseOrdersMapByIds(any(), any())).thenAnswer(byIds(orderId -> new PurchaseOrder().withVendor("vendorId")));
     when(organizationService.getVendorById(any(), any())).thenReturn(Future.succeededFuture(new Organization().withId("vendorId").withCode("VENDOR").withIsVendor(true)));
     when(pieceUpdateFlowManager.updatePiecesStatuses(any(), any(), any(), any(), any(), any(), any())).thenReturn(Future.succeededFuture());
-    when(pieceUpdateFlowManager.isOperationRestricted(any(), any())).thenReturn(Future.succeededFuture());
     when(restClient.post(eq(resourcesPath(DATA_EXPORT_SPRING_CREATE_JOB)), any(), any(), any())).thenReturn(Future.succeededFuture(new JsonObject().put("status", "CREATED")));
     when(restClient.postEmptyResponse(any(), any(), any())).thenReturn(Future.succeededFuture());
 
@@ -357,15 +347,9 @@ public class PiecesClaimingServiceTest {
       new Piece().withId("pieceId5").withPoLineId("poLineId5").withReceivingStatus(Piece.ReceivingStatus.LATE)
     )));
 
-    when(purchaseOrderLineService.getOrderLineById(any(), any())).thenAnswer(invocation -> {
-      String poLineId = invocation.getArgument(0);
-      return Future.succeededFuture(new PoLine().withPurchaseOrderId(poLineId.startsWith("poLineId1") || poLineId.startsWith("poLineId2") ? "orderId1" : "orderId2"));
-    });
+    when(purchaseOrderLineService.getOrderLinesMapByIds(any(), any())).thenAnswer(byIds(poLineId -> new PoLine().withPurchaseOrderId(poLineId.startsWith("poLineId1") || poLineId.startsWith("poLineId2") ? "orderId1" : "orderId2")));
 
-    when(purchaseOrderStorageService.getPurchaseOrderById(any(), any())).thenAnswer(invocation -> {
-      String orderId = invocation.getArgument(0);
-      return Future.succeededFuture(new PurchaseOrder().withVendor(orderId.equals("orderId1") ? "vendorId1" : "vendorId2"));
-    });
+    when(purchaseOrderStorageService.getPurchaseOrdersMapByIds(any(), any())).thenAnswer(byIds(orderId -> new PurchaseOrder().withVendor(orderId.equals("orderId1") ? "vendorId1" : "vendorId2")));
 
     when(organizationService.getVendorById(any(), any())).thenAnswer(invocation -> {
       String vendorId = invocation.getArgument(0);
@@ -373,7 +357,6 @@ public class PiecesClaimingServiceTest {
     });
 
     when(pieceUpdateFlowManager.updatePiecesStatuses(any(), any(), any(), any(), any(), any(), any())).thenReturn(Future.succeededFuture());
-    when(pieceUpdateFlowManager.isOperationRestricted(any(), any())).thenReturn(Future.succeededFuture());
     when(restClient.post(eq(resourcesPath(DATA_EXPORT_SPRING_CREATE_JOB)), any(), any(), any())).thenReturn(Future.succeededFuture(new JsonObject().put("status", "CREATED")));
     when(restClient.postEmptyResponse(any(), any(), any())).thenReturn(Future.succeededFuture());
 
@@ -411,15 +394,9 @@ public class PiecesClaimingServiceTest {
       new Piece().withId("pieceId5").withPoLineId("poLineId5").withReceivingStatus(Piece.ReceivingStatus.LATE)
     )));
 
-    when(purchaseOrderLineService.getOrderLineById(any(), any())).thenAnswer(invocation -> {
-      String poLineId = invocation.getArgument(0);
-      return Future.succeededFuture(new PoLine().withPurchaseOrderId(poLineId.startsWith("poLineId1") || poLineId.startsWith("poLineId2") ? "orderId1" : "orderId2"));
-    });
+    when(purchaseOrderLineService.getOrderLinesMapByIds(any(), any())).thenAnswer(byIds(poLineId -> new PoLine().withPurchaseOrderId(poLineId.startsWith("poLineId1") || poLineId.startsWith("poLineId2") ? "orderId1" : "orderId2")));
 
-    when(purchaseOrderStorageService.getPurchaseOrderById(any(), any())).thenAnswer(invocation -> {
-      String orderId = invocation.getArgument(0);
-      return Future.succeededFuture(new PurchaseOrder().withVendor(orderId.equals("orderId1") ? "vendorId1" : "vendorId2"));
-    });
+    when(purchaseOrderStorageService.getPurchaseOrdersMapByIds(any(), any())).thenAnswer(byIds(orderId -> new PurchaseOrder().withVendor(orderId.equals("orderId1") ? "vendorId1" : "vendorId2")));
 
     when(organizationService.getVendorById(any(), any())).thenAnswer(invocation -> {
       String vendorId = invocation.getArgument(0);
@@ -427,7 +404,6 @@ public class PiecesClaimingServiceTest {
     });
 
     when(pieceUpdateFlowManager.updatePiecesStatuses(any(), any(), any(), any(), any(), any(), any())).thenReturn(Future.succeededFuture());
-    when(pieceUpdateFlowManager.isOperationRestricted(any(), any())).thenReturn(Future.succeededFuture());
     when(restClient.post(eq(resourcesPath(DATA_EXPORT_SPRING_CREATE_JOB)), any(), any(), any())).thenReturn(Future.succeededFuture(new JsonObject().put("status", "CREATED")));
     when(restClient.postEmptyResponse(any(), any(), any())).thenReturn(Future.succeededFuture());
 
@@ -459,21 +435,19 @@ public class PiecesClaimingServiceTest {
       new Piece().withId("pieceId1").withPoLineId("poLineId1").withReceivingStatus(Piece.ReceivingStatus.LATE),
       new Piece().withId("pieceId2").withPoLineId("poLineId2").withReceivingStatus(Piece.ReceivingStatus.LATE)
     )));
-    when(purchaseOrderLineService.getOrderLineById(any(), any())).thenAnswer(invocation ->
-      Future.succeededFuture(new PoLine().withPurchaseOrderId(invocation.getArgument(0).equals("poLineId1") ? "orderId1" : "orderId2")));
-    when(purchaseOrderStorageService.getPurchaseOrderById(any(), any())).thenAnswer(invocation ->
-      Future.succeededFuture(new PurchaseOrder().withVendor(invocation.getArgument(0).equals("orderId1") ? "vendorId1" : "vendorId2")));
+    when(purchaseOrderLineService.getOrderLinesMapByIds(any(), any())).thenAnswer(byIds(poLineId -> new PoLine().withPurchaseOrderId(poLineId.equals("poLineId1") ? "orderId1" : "orderId2")));
+    when(purchaseOrderStorageService.getPurchaseOrdersMapByIds(any(), any())).thenAnswer(byIds(orderId -> new PurchaseOrder().withVendor(orderId.equals("orderId1") ? "vendorId1" : "vendorId2")));
     when(organizationService.getVendorById(any(), any())).thenAnswer(invocation ->
       Future.succeededFuture(new Organization().withId(invocation.getArgument(0)).withCode(invocation.getArgument(0)).withIsVendor(true)));
-    when(pieceUpdateFlowManager.isOperationRestricted(any(), any()))
+    when(pieceUpdateFlowManager.updatePiecesStatuses(any(), any(), any(), any(), any(), any(), any()))
       .thenReturn(Future.failedFuture(new HttpException(403, USER_HAS_NO_PERMISSIONS)));
 
     piecesClaimingService.sendClaims(claimingCollection, requestContext)
       .onComplete(testContext.failing(throwable -> testContext.verify(() -> {
         Assertions.assertInstanceOf(HttpException.class, throwable);
         assertEquals(USER_HAS_NO_PERMISSIONS.getCode(), ((HttpException) throwable).getErrors().getErrors().getFirst().getCode());
-        verify(pieceUpdateFlowManager).isOperationRestricted(argThat(ids -> ids.containsAll(List.of("pieceId1", "pieceId2"))), any());
-        verifyNoClaimSent();
+        verify(pieceUpdateFlowManager).updatePiecesStatuses(eq(List.of("pieceId1", "pieceId2")), any(), any(), any(), any(), any(), any());
+        verifyNoJobCreated();
         testContext.completeNow();
       })));
   }
@@ -606,6 +580,71 @@ public class PiecesClaimingServiceTest {
         verify(restClient, times(2)).getAsJsonObject(any(), any());
         testContext.completeNow();
       })));
+  }
+
+  @Test
+  void testSendClaims_piecesOfSameVendor_everythingLoadedOnce(VertxTestContext testContext) {
+    var claimingCollection = new ClaimingCollection().withClaimingPieceIds(List.of("pieceId1", "pieceId2", "pieceId3")).withClaimingInterval(1);
+    mockConfigsByAcquisitionMethod(Map.of("purchase", List.of("CLAIMS_vendorId_x")));
+    mockClaimFlow(Map.of("pieceId1", "purchase", "pieceId2", "purchase", "pieceId3", "purchase"));
+
+    piecesClaimingService.sendClaims(claimingCollection, requestContext)
+      .onComplete(testContext.succeeding(result -> testContext.verify(() -> {
+        assertEquals(Map.of("CLAIMS_vendorId_x", Set.of("pieceId1", "pieceId2", "pieceId3")), createdJobs(1));
+        verify(purchaseOrderLineService).getOrderLinesMapByIds(any(), any());
+        verify(purchaseOrderStorageService).getPurchaseOrdersMapByIds(any(), any());
+        verify(organizationService).getVendorById("vendorId", requestContext);
+        testContext.completeNow();
+      })));
+  }
+
+  @Test
+  void testSendClaims_onlyPoLinesOfLatePiecesLoaded(VertxTestContext testContext) {
+    var claimingCollection = new ClaimingCollection().withClaimingPieceIds(List.of("pieceId1", "pieceId2")).withClaimingInterval(1);
+    mockConfigsByAcquisitionMethod(Map.of("purchase", List.of("CLAIMS_vendorId_x")));
+    mockClaimFlow(Map.of("pieceId1", "purchase"));
+    when(pieceStorageService.getPiecesByIds(any(), any())).thenReturn(Future.succeededFuture(List.of(
+      new Piece().withId("pieceId1").withPoLineId("pieceId1").withReceivingStatus(Piece.ReceivingStatus.LATE),
+      new Piece().withId("pieceId2").withPoLineId("pieceId2").withReceivingStatus(Piece.ReceivingStatus.RECEIVED))));
+
+    piecesClaimingService.sendClaims(claimingCollection, requestContext)
+      .onComplete(testContext.succeeding(result -> testContext.verify(() -> {
+        assertEquals(1, result.getClaimingPieceResults().size());
+        verify(purchaseOrderLineService).getOrderLinesMapByIds(List.of("pieceId1"), requestContext);
+        testContext.completeNow();
+      })));
+  }
+
+  @Test
+  void testSendClaims_poLineNotFound_rejectedBeforeAnyWrite(VertxTestContext testContext) {
+    var claimingCollection = new ClaimingCollection().withClaimingPieceIds(List.of("pieceId1")).withClaimingInterval(1);
+    mockClaimFlow(Map.of("pieceId1", "purchase"));
+    doReturn(Future.failedFuture(new HttpException(404, PO_LINE_NOT_FOUND)))
+      .when(purchaseOrderLineService).getOrderLinesMapByIds(any(), any());
+
+    piecesClaimingService.sendClaims(claimingCollection, requestContext)
+      .onComplete(testContext.failing(throwable -> testContext.verify(() -> {
+        assertEquals(404, Assertions.assertInstanceOf(HttpException.class, throwable).getCode());
+        verifyNoClaimSent();
+        testContext.completeNow();
+      })));
+  }
+
+  @Test
+  void testSendClaims_configCreatedAfterRejectedClaim_usedByNextClaim(VertxTestContext testContext) {
+    var claimingCollection = new ClaimingCollection().withClaimingPieceIds(List.of("pieceId1")).withClaimingInterval(1);
+    mockExportConfigs();
+    mockClaimFlow(Map.of("pieceId1", "purchase"));
+
+    piecesClaimingService.sendClaims(claimingCollection, requestContext)
+      .onComplete(testContext.failing(throwable -> {
+        mockExportConfigs("CLAIMS_vendorId");
+        piecesClaimingService.sendClaims(claimingCollection, requestContext)
+          .onComplete(testContext.succeeding(result -> testContext.verify(() -> {
+            assertEquals(Map.of("CLAIMS_vendorId", Set.of("pieceId1")), createdJobs(1));
+            testContext.completeNow();
+          })));
+      }));
   }
 
   // ---- Claim sequences (MODORDERS-1489) ----
@@ -756,12 +795,11 @@ public class PiecesClaimingServiceTest {
       List<String> requested = invocation.getArgument(0);
       return Future.succeededFuture(pieces.stream().filter(piece -> requested.contains(piece.getId())).toList());
     });
-    when(purchaseOrderLineService.getOrderLineById(any(), any())).thenAnswer(invocation -> Future.succeededFuture(
-      new PoLine().withPurchaseOrderId("orderId").withClaimSequenceId(claimSequenceIdByPieceId.get(invocation.<String>getArgument(0)))));
-    when(purchaseOrderStorageService.getPurchaseOrderById(any(), any())).thenReturn(Future.succeededFuture(new PurchaseOrder().withVendor("vendorId")));
+    when(purchaseOrderLineService.getOrderLinesMapByIds(any(), any())).thenAnswer(byIds(poLineId ->
+      new PoLine().withPurchaseOrderId("orderId").withClaimSequenceId(claimSequenceIdByPieceId.get(poLineId))));
+    when(purchaseOrderStorageService.getPurchaseOrdersMapByIds(any(), any())).thenAnswer(byIds(orderId -> new PurchaseOrder().withVendor("vendorId")));
     when(organizationService.getVendorById(any(), any())).thenReturn(Future.succeededFuture(new Organization().withId("vendorId").withCode("VENDOR").withIsVendor(true)));
     when(pieceUpdateFlowManager.updatePiecesStatuses(any(), any(), any(), any(), any(), any(), any())).thenReturn(Future.succeededFuture());
-    when(pieceUpdateFlowManager.isOperationRestricted(any(), any())).thenReturn(Future.succeededFuture());
     when(restClient.post(eq(resourcesPath(DATA_EXPORT_SPRING_CREATE_JOB)), any(), any(), any())).thenReturn(Future.succeededFuture(new JsonObject().put("status", "CREATED")));
     when(claimSequenceService.getClaimSequencesByIds(any(), any())).thenReturn(Future.succeededFuture(List.of(
       sequence(MANUAL_SEQUENCE_ID, new ClaimSequenceStage().withName("Phone").withDeliveryType(ClaimSequenceStage.DeliveryType.MANUAL).withInterval(14)),
@@ -793,7 +831,19 @@ public class PiecesClaimingServiceTest {
 
   private void verifyNoClaimSent() {
     verify(pieceUpdateFlowManager, never()).updatePiecesStatuses(any(), any(), any(), any(), any(), any(), any());
+    verifyNoJobCreated();
+  }
+
+  private void verifyNoJobCreated() {
     verify(restClient, never()).post(eq(resourcesPath(DATA_EXPORT_SPRING_CREATE_JOB)), any(), any(), any());
+  }
+
+  /** Answers a batch request with one record per requested id */
+  private static <T> Answer<Future<Map<String, T>>> byIds(Function<String, T> recordById) {
+    return invocation -> {
+      Collection<String> ids = invocation.getArgument(0);
+      return Future.succeededFuture(ids.stream().distinct().collect(Collectors.toMap(Function.identity(), recordById)));
+    };
   }
 
   /**
@@ -807,12 +857,10 @@ public class PiecesClaimingServiceTest {
       .map(pieceId -> new Piece().withId(pieceId).withPoLineId(pieceId).withReceivingStatus(Piece.ReceivingStatus.LATE))
       .toList();
     when(pieceStorageService.getPiecesByIds(any(), any())).thenReturn(Future.succeededFuture(pieces));
-    when(purchaseOrderLineService.getOrderLineById(any(), any())).thenAnswer(invocation -> Future.succeededFuture(
-      new PoLine().withPurchaseOrderId("orderId").withAcquisitionMethod(acquisitionMethodByPieceId.get(invocation.<String>getArgument(0)))));
-    when(purchaseOrderStorageService.getPurchaseOrderById(any(), any())).thenReturn(Future.succeededFuture(new PurchaseOrder().withVendor("vendorId")));
+    when(purchaseOrderLineService.getOrderLinesMapByIds(any(), any())).thenAnswer(byIds(poLineId -> new PoLine().withPurchaseOrderId("orderId").withAcquisitionMethod(acquisitionMethodByPieceId.get(poLineId))));
+    when(purchaseOrderStorageService.getPurchaseOrdersMapByIds(any(), any())).thenAnswer(byIds(orderId -> new PurchaseOrder().withVendor("vendorId")));
     when(organizationService.getVendorById(any(), any())).thenReturn(Future.succeededFuture(new Organization().withId("vendorId").withCode("VENDOR").withIsVendor(true)));
     when(pieceUpdateFlowManager.updatePiecesStatuses(any(), any(), any(), any(), any(), any(), any())).thenReturn(Future.succeededFuture());
-    when(pieceUpdateFlowManager.isOperationRestricted(any(), any())).thenReturn(Future.succeededFuture());
     when(restClient.post(eq(resourcesPath(DATA_EXPORT_SPRING_CREATE_JOB)), any(), any(), any())).thenReturn(Future.succeededFuture(new JsonObject().put("status", "CREATED")));
   }
 
@@ -831,13 +879,13 @@ public class PiecesClaimingServiceTest {
    * CLAIMS_&lt;vendorId&gt; or CLAIMS_&lt;vendorId&gt;_*.
    */
   private void mockExportConfigs(String... configNames) {
-    when(restClient.getAsJsonObject(any(), any())).thenAnswer(invocation -> {
+    doAnswer(invocation -> {
       RequestEntry requestEntry = invocation.getArgument(0);
       var configName = "CLAIMS_" + requestEntry.getQueryParams().get("vendorId");
       return Future.succeededFuture(createExportConfigs(Arrays.stream(configNames)
         .filter(name -> name.equals(configName) || name.startsWith(configName + "_"))
         .toArray(String[]::new)));
-    });
+    }).when(restClient).getAsJsonObject(any(RequestEntry.class), any());
   }
 
   private void mockConfigsByAcquisitionMethod(Map<String, List<String>> configNamesByMethod) {

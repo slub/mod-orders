@@ -1,9 +1,7 @@
 package org.folio.models.pieces;
 
 import lombok.Getter;
-import org.apache.commons.collections4.CollectionUtils;
 import org.folio.rest.jaxrs.model.Piece;
-import org.folio.rest.jaxrs.model.PieceCollection;
 import org.folio.service.pieces.claiming.PieceClaimResolution;
 
 import java.util.List;
@@ -45,10 +43,6 @@ public class PieceBatchStatusUpdateHolder extends BasePieceFlowHolder {
   @Override
   public String getTitleId() {
     return null;
-  }
-
-  public PieceCollection getPieceCollection() {
-    return new PieceCollection().withPieces(pieces).withTotalRecords(CollectionUtils.size(pieces));
   }
 
   public PieceBatchStatusUpdateHolder withClaimResolutions(Map<String, PieceClaimResolution> claimResolutions) {

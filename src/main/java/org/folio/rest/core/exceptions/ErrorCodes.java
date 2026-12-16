@@ -144,7 +144,6 @@ public enum ErrorCodes {
   CANNOT_FIND_PIECES_WITH_LATE_STATUS_TO_PROCESS("cannotFindPiecesWithLatestStatusToProcess", "Cannot find pieces with LATE status to process"),
   CANNOT_GROUP_PIECES_BY_VENDOR("cannotGroupPiecesByVendorMessage", "Cannot group pieces by vendor"),
   CANNOT_CREATE_JOBS_AND_UPDATE_PIECES("cannotCreateJobsAndUpdatePieces", "Cannot create jobs and update pieces"),
-  CANNOT_FIND_PIECE_BY_ID("cannotFindPieceById", "Cannot find a piece by '%s' id"),
   UNABLE_TO_GENERATE_CLAIMS_FOR_ORG_NO_INTEGRATION_DETAILS("unableToGenerateClaimsForOrgNoIntegrationDetails", "Unable to generate claims for %s because no claims integration applies to the claimed pieces"),
   CLAIM_SEQUENCE_NOT_FOUND("claimSequenceNotFound", "The claim sequence of the PO line does not exist"),
   CLAIM_SEQUENCE_INACTIVE("claimSequenceInactive", "The claim sequence of the PO line is inactive"),
